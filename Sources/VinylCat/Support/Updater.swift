@@ -10,15 +10,14 @@ import Security
  * pull request's build counts too; turned off while running a preview, BACK
  * TO MAIN RELEASE installs main's build, though its number is lower.
  *
- * A download is only installed if it is signed with the same certificate as
- * the app that is running ("VinylCat Local Signing", held by CI as a secret —
- * see scripts/sign.sh): its signature must satisfy this app's own designated
- * requirement. An app signed ad hoc has nothing to match, so it never
- * installs anything. The swap happens after the app quits — the old copy
- * moved aside, the new one put in its place, then opened — and a download
- * made here has its quarantine flag stripped, so there is no Open Anyway on
- * an update, only on the very first install. Camera, Microphone and Speech
- * permissions carry over, as it is the same app to macOS.
+ * A download is only installed if it is VinylCat signed with the project's
+ * Apple Developer ID (`Updates.requirement`; CI holds the certificate as a
+ * secret — see scripts/sign.sh). Whoever can write to the release page still
+ * can't replace the app without that. The swap happens after the app quits —
+ * the old copy moved aside, the new one put in its place, then opened.
+ * Camera, Microphone and Speech permissions carry over, as it is the same app
+ * to macOS; only a copy coming from the old certificate, through the bridge
+ * build (`Updates`), is asked for them once more.
  *
  * Local builds are not updatable: `scripts/build-app.sh` stamps CFBundleVersion
  * as a date (20261024.1830) and writes no channel, so `enabled` is false and
@@ -114,7 +113,7 @@ final class Updater {
 
     /// The release page for this app's channel.
     var releasePage: URL {
-        URL(string: "https://github.com/\(Updates.repository)/releases/tag/\(channel ?? "latest")")!
+        URL(string: "https://github.com/\(Updates.repository)/releases/tag/\(Updates.tag(channel ?? "latest"))")!
     }
 
     // MARK: Checking
@@ -129,7 +128,7 @@ final class Updater {
                 if let release = await fetch(c) { found.append(release) }
             }
             lastChecked = Date()
-            available = Updates.newest(found, after: build)
+            available = Updates.newest(found, after: build, bridging: Self.bridging)
             if found.isEmpty {
                 phase = .failed("Couldn't reach GitHub")
             } else {
@@ -161,14 +160,13 @@ final class Updater {
     // MARK: Installing
 
     enum UpdateError: LocalizedError {
-        case download, unzip, notTheApp, adHoc, signature(OSStatus)
+        case download, unzip, notTheApp, signature(OSStatus)
         var errorDescription: String? {
             switch self {
             case .download: return "The download didn't finish"
             case .unzip: return "The download wouldn't unzip"
             case .notTheApp: return "The download isn't the build expected"
-            case .adHoc: return "This copy isn't signed with the project's certificate, so it can't check an update: download the new build from the release page"
-            case .signature(let status): return "The download isn't signed with the project's certificate (\(status)), so it wasn't installed"
+            case .signature(let status): return "The download isn't signed with VinylCat's Developer ID (\(status)), so it wasn't installed"
             }
         }
     }
@@ -214,26 +212,13 @@ final class Updater {
         return false
     }
 
-    /// The download must be this app, the build expected, and signed with the
-    /// certificate this one is: it must satisfy this app's designated requirement.
-    private static func verify(_ app: URL, build: Int) throws {
+    /// The download must be this app, the build expected, and signed with the project's Developer ID.
+    static func verify(_ app: URL, build: Int) throws {
         guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
-              info["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
+              info["CFBundleIdentifier"] as? String == "com.woodall.vinylcat",
               Int(info["CFBundleVersion"] as? String ?? "") == build else { throw UpdateError.notTheApp }
 
-        var me: SecCode?
-        var mine: SecStaticCode?
-        var requirement: SecRequirement?
-        guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
-              SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess, let mine,
-              SecCodeCopyDesignatedRequirement(mine, [], &requirement) == errSecSuccess, let requirement else {
-            throw UpdateError.adHoc
-        }
-        var text: CFString?
-        SecRequirementCopyString(requirement, [], &text)
-        // Signed ad hoc, the requirement is this build's own hash, which no other build can ever meet.
-        guard let text, (text as String).contains("certificate") else { throw UpdateError.adHoc }
-
+        let requirement = try Self.requirement()
         var download: SecStaticCode?
         let created = SecStaticCodeCreateWithPath(app as CFURL, [], &download)
         guard created == errSecSuccess, let download else { throw UpdateError.signature(created) }
@@ -242,6 +227,21 @@ final class Updater {
         let status = SecStaticCodeCheckValidityWithErrors(download, flags, requirement, nil)
         guard status == errSecSuccess else { throw UpdateError.signature(status) }
     }
+
+    private static func requirement() throws -> SecRequirement {
+        var requirement: SecRequirement?
+        let status = SecRequirementCreateWithString(Updates.requirement as CFString, [], &requirement)
+        guard status == errSecSuccess, let requirement else { throw UpdateError.signature(status) }
+        return requirement
+    }
+
+    /// Whether this copy is the bridge: a CI build still signed with the old certificate, so the
+    /// Developer ID build is an update to it even at the same number.
+    private static let bridging: Bool = {
+        var me: SecCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, let requirement = try? requirement() else { return false }
+        return SecCodeCheckValidity(me, [], requirement) != errSecSuccess
+    }()
 
     /// Quits, and leaves a shell to swap the apps once it has, then open the new one.
     private func relaunch(replacing target: URL, with app: URL) throws {

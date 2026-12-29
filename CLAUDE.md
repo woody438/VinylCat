@@ -7,7 +7,7 @@ Plan of record: `~/.claude/plans/compressed-doodling-stearns.md`. Mockups: `desi
 ## Build / run / test (no Xcode — Command Line Tools only)
 
 ```bash
-scripts/build-app.sh debug --run   # swift build → build/VinylCat.app (ad-hoc signed) → open
+scripts/build-app.sh debug --run   # swift build → build/VinylCat.app (signed with the Developer ID) → open
 scripts/test.sh                    # built-in checks: `VinylCat --self-test` (no XCTest/Swift Testing in CLT)
 B=.build/debug/VinylCat
 $B --diagnose                      # permissions, cameras, keys, Discogs reachability, store
@@ -37,6 +37,8 @@ stronger path for the catalogue number (88% vs OCR's 49% first-time), so when OC
 that list is where to look next. What's left there: album numbers quoted on singles when "album" is on another OCR
 line, RCA/Capitol LP references, misread digits on worn print, and two label photos with nothing legible.
 
+From the macOS 27 SDK on, SwiftUI's `@State` is a macro whose plugin the CLT doesn't ship: `scripts/sdk.sh` (sourced by build-app.sh and
+test.sh) falls back to the 26 SDK. A bare `swift build` needs `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`.
 Consequences of CLT-only: no SwiftData macros (→ hand-rolled SQLite store), no XCTest (→ `Support/SelfTest.swift`),
 no SwiftUI previews. Fonts are SF Condensed/Mono stand-ins for the mockups' Barlow Condensed / IBM Plex Mono.
 
@@ -135,13 +137,16 @@ no SwiftUI previews. Fonts are SF Condensed/Mono stand-ins for the mockups' Barl
   Nothing identifying is ever sent or stored; keep it that way, the site copy promises it.
 - `Support/UpdateCheck.swift` + `Support/Updater.swift` — the self-updater (2026-10-25, ported from busy-bar-sign; it replaced
   the release.json notice of 2026-09-14, which only pointed at a DMG because self-replacement was thought to need a Developer ID.
-  It doesn't: it needs a stable designated requirement, which the self-signed cert gives). `.github/workflows/build.yml` publishes
-  every push to `main` as the `latest` release and every pull request as `preview`, each with `VinylCat.zip` + `VinylCat.json`
+  It doesn't, but since 2026-12-29 there is one). `.github/workflows/build.yml` signs with the Developer ID, notarises, and publishes
+  every push to `main` as the `stable` release (channel name still "latest": `Updates.tag`) and every pull request as `preview`, each with `VinylCat.zip` + `VinylCat.json`
   (`build` = the run number, which is what's compared; `notes` = the commit subject, shown in the chip). The app checks at launch
   and every four hours and installs when `AppState.midRecord` is false — never mid-scan or mid-import. A download is only installed
-  if it satisfies this app's own designated requirement, i.e. it carries the "VinylCat Local Signing" certificate (`scripts/sign.sh`,
-  from the `SIGNING_CERT_P12` secret that `scripts/signing-cert-to-ci.sh` installs); quarantine is stripped, so updates never hit
-  Gatekeeper. Settings → UPDATES (`Settings/UpdatesSettings.swift`, column one so it doesn't push Settings into scrolling) has the
+  if it satisfies `Updates.requirement`: this bundle ID, Developer ID, team QD8R4HP8Y6 (`--verify-update <app>` runs that check; CI does
+  before publishing). `scripts/sign.sh` + `scripts/notarize.sh` do the work, with the secrets `scripts/apple-signing-to-ci.sh` sets; no
+  secrets → main's build fails, nothing is published. **The `latest` tag is frozen**: it holds the bridge build, signed with the old
+  "VinylCat Local Signing" certificate, the only thing copies up to build 6 accept; it then moves itself to `stable`. Never delete that
+  release or the `SIGNING_CERT_*` secrets while old copies may turn up. Hardened runtime is on: a new protected resource needs its
+  entitlement in `Resources/VinylCat.entitlements`, or macOS refuses it without a prompt. Settings → UPDATES (`Settings/UpdatesSettings.swift`, column one so it doesn't push Settings into scrolling) has the
   two switches and BACK TO MAIN RELEASE, the one case where the build you want has the *lower* number. The amber UPDATE chip
   (`UpdateChip` / `UpdatePopover` in `VinylCatApp.swift`) now means "waiting, not yet installed" — a scan is open, or installing on
   its own is off — and INSTALL NOW does it. Local builds take no part: `build-app.sh` writes a date for CFBundleVersion and no
