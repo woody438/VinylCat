@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       # The Developer ID certificate and the notarisation key (scripts/apple-signing-to-ci.sh).
       # Without them nothing is published: a pull request's build is only kept as an artifact, and main's fails.
