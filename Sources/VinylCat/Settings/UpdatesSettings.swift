@@ -74,12 +74,12 @@ struct UpdatesSettings: View {
             let pr = updater.previewPR.map { "pull request #\($0)" } ?? "a pull request"
             return "This copy is a preview, built from \(pr) to try before it's merged. With Get preview builds on it "
                  + "takes newer previews and main's releases. Off, it waits for main's next build — or BACK TO MAIN "
-                 + "RELEASE goes back now. Only a build signed with the project's certificate is ever installed."
+                 + "RELEASE goes back now. Only a build signed with VinylCat's Apple Developer ID is ever installed."
         }
         return "VinylCat looks for a new build every four hours and installs it when you're between records — never "
              + "mid-scan or mid-import. It closes and reopens in a second or two, keeping your camera, microphone and "
              + "speech permissions, your catalogue and your photos. Get preview builds takes a pull request's build "
-             + "too, to try a change early. Only a build signed with the project's certificate is ever installed."
+             + "too, to try a change early. Only a build signed with VinylCat's Apple Developer ID is ever installed."
     }
 }
 

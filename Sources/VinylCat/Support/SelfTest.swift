@@ -272,12 +272,19 @@ enum SelfTest {
               "a release without notes still decodes")
         check(Updates.decode(Data("not json".utf8)) == nil, "rubbish isn't a release")
         check(Updates.url("latest", "VinylCat.zip").absoluteString
-              == "https://github.com/woody438/VinylCat/releases/download/latest/VinylCat.zip", "download URL")
+              == "https://github.com/woody438/VinylCat/releases/download/stable/VinylCat.zip", "main's builds come from the stable tag")
+        check(Updates.url("preview", "VinylCat.json").absoluteString
+              == "https://github.com/woody438/VinylCat/releases/download/preview/VinylCat.json", "previews from the preview tag")
+        var requirement: SecRequirement?
+        check(SecRequirementCreateWithString(Updates.requirement as CFString, [], &requirement) == errSecSuccess,
+              "the Developer ID requirement compiles")
         check(Updates.channels(previews: false) == ["latest"], "previews off: main only")
         check(Updates.channels(previews: true) == ["preview", "latest"], "previews on: the preview, then main")
         check(Updates.newest([mainRel, previewRel], after: 41) == previewRel, "the newest of two")
         check(Updates.newest([mainRel], after: 41) == nil, "an older build isn't an update")
         check(Updates.newest([mainRel], after: 40) == nil, "the same build isn't an update")
+        check(Updates.newest([mainRel], after: 40, bridging: true) == mainRel, "unless this is the bridge, moving to the Developer ID")
+        check(Updates.newest([mainRel], after: 41, bridging: true) == nil, "the bridge never goes backwards")
         check(Updates.newest([], after: 2) == nil, "nothing found")
         // Back to main from a preview: main's build, lower by number, once previews are off.
         check(Updates.backToMain([mainRel], running: 43, channel: "preview", previews: false) == mainRel,

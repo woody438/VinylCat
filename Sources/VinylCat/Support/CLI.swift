@@ -12,6 +12,7 @@ import SwiftUI
 ///   VinylCat --discogs-test <catno>…    what each catalogue number actually finds on Discogs
 ///   VinylCat --export-feedback [dir]    thumbs-up/down verdicts with their evidence → output/vinylcat_feedback_vN_date.jsonl
 ///   VinylCat --import <dir> [7|12|lp]   every photo in the folder through the scan pipeline into the LIVE store
+///   VinylCat --verify-update <app>      would the updater install this build? CI asks before publishing it
 @MainActor
 enum CLI {
     static func run(_ args: [String]) -> Int32? {
@@ -31,6 +32,13 @@ enum CLI {
                 let url = try Store.shared.exportFeedback(to: URL(fileURLWithPath: rest.first ?? "output"))
                 print("\(Store.shared.feedbackCount()) verdicts → \(url.path)"); return 0
             } catch { print("export failed: \(error.localizedDescription)"); return 1 }
+        case "--verify-update":
+            let app = URL(fileURLWithPath: rest.first ?? "build/VinylCat.app")
+            let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+            do {
+                try Updater.verify(app, build: Int(info?["CFBundleVersion"] as? String ?? "") ?? -1)
+                print("the updater would install \(app.path)"); return 0
+            } catch { print("the updater would refuse \(app.path): \(error.localizedDescription)"); return 1 }
         case "--camera-test": return runBlocking { await cameraTest(name: rest.first ?? "iPhone", seconds: Double(rest.dropFirst().first ?? "8") ?? 8, out: rest.dropFirst(2).first ?? "camera-test") }
         case "--model-test": return runBlocking {
             guard let img = SetupWizard.testLabelImage() else { return 1 }

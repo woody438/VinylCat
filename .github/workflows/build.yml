@@ -1,7 +1,8 @@
 # Builds VinylCat on GitHub's Mac runners and publishes it, so a copy can update itself and
 # anyone can install it without a Mac toolchain:
 #   https://github.com/woody438/VinylCat/releases/latest
-# A push to main becomes the "latest" release; a pull request becomes the "preview" pre-release,
+# Every published build is signed with the Developer ID and notarised by Apple. A push to main
+# becomes the `stable` release; a pull request becomes the "preview" pre-release,
 # which a copy takes only with Settings → UPDATES → Get preview builds on. The build number the
 # updater compares is this run's number, so it counts up whichever branch it came from.
 # See Sources/VinylCat/Support/UpdateCheck.swift for what the app reads.
@@ -25,12 +26,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
-      # The project's signing certificate, once it's been added (scripts/signing-cert-to-ci.sh).
-      # Without it the build is signed ad hoc: installable by hand, but no copy will auto-update to it.
-      HAS_SIGNING_CERT: ${{ secrets.SIGNING_CERT_P12 != '' }}
-      # What the updater compares, and which release the build goes to.
+      # The Developer ID certificate and the notarisation key (scripts/apple-signing-to-ci.sh).
+      # Without them nothing is published: a pull request's build is only kept as an artifact, and main's fails.
+      HAS_DEVELOPER_ID: ${{ secrets.DEVELOPER_ID_P12 != '' && secrets.NOTARY_KEY_P8 != '' }}
+      # What the updater compares, and which channel the build belongs to ("latest" is published as `stable`).
       VINYLCAT_BUILD: ${{ github.run_number }}
       VINYLCAT_UPDATE_CHANNEL: ${{ github.event_name == 'pull_request' && 'preview' || 'latest' }}
       VINYLCAT_PREVIEW_PR: ${{ github.event.pull_request.number }}         # empty for main's builds
@@ -61,24 +62,39 @@ jobs:
           set -o pipefail
           .build/release/VinylCat --self-test 2>&1 | tee selftest.log
 
-      - name: Sign with the project's certificate
-        if: env.HAS_SIGNING_CERT == 'true'
-        env:
-          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
-          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+      - name: No Developer ID secrets — nothing to publish
+        if: env.HAS_DEVELOPER_ID != 'true'
         run: |
-          echo "$SIGNING_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          scripts/sign.sh build/VinylCat.app "$RUNNER_TEMP/cert.p12" "$SIGNING_CERT_PASSWORD"
-          rm -f "$RUNNER_TEMP/cert.p12"
+          MSG="No Developer ID secrets (scripts/apple-signing-to-ci.sh)"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "::error::$MSG: refusing to publish a build macOS would block"; exit 1
+          fi
+          echo "::warning::$MSG: signed ad hoc and kept as an artifact only, not published"
+          codesign --force --sign - build/VinylCat.app
 
-      # build-app.sh didn't sign (VINYLCAT_SKIP_SIGN), so without the certificate the app would reach
-      # Package unsigned and fail its verify. Ad hoc keeps the build honest: it installs by hand, and
-      # the updater refuses it, which is the whole point of the check.
-      - name: No certificate yet — sign ad hoc and say so
-        if: env.HAS_SIGNING_CERT != 'true'
+      - name: Sign with the Developer ID
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
         run: |
-          codesign --force --deep --sign - build/VinylCat.app
-          echo "::warning::Signed ad hoc: add SIGNING_CERT_P12 and SIGNING_CERT_PASSWORD (scripts/signing-cert-to-ci.sh) or no installed copy can auto-update to this build"
+          cp -R build/VinylCat.app build/Unsigned.app                   # what the bridge below is made from
+          trap 'rm -f "$RUNNER_TEMP/cert.p12"' EXIT
+          echo "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          scripts/sign.sh build/VinylCat.app "$RUNNER_TEMP/cert.p12" "$DEVELOPER_ID_PASSWORD"
+
+      - name: Notarise
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/notary.p8"' EXIT
+          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          NOTARY_KEY="$RUNNER_TEMP/notary.p8" scripts/notarize.sh build/VinylCat.app
+          # The updater's own check, run by the app itself: a build it would refuse is never published.
+          build/VinylCat.app/Contents/MacOS/VinylCat --verify-update build/VinylCat.app
 
       - name: Package
         run: |
@@ -119,29 +135,54 @@ jobs:
             VinylCat.zip
             VinylCat.json
 
-      - name: Publish as the latest release
+      - name: Publish as the stable release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest VinylCat.zip VinylCat.json \
+          gh release delete stable --yes --cleanup-tag || true
+          gh release create stable VinylCat.zip VinylCat.json --latest \
             --target "$GITHUB_SHA" \
             --title "VinylCat — latest build" \
-            --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7} (build ${VINYLCAT_BUILD}).
+            --notes "Built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7} (build ${VINYLCAT_BUILD}). Signed with an Apple Developer ID and notarised by Apple.
 
           **Already have VinylCat?** It updates itself — Settings → UPDATES, or wait: it checks every four hours and installs between records.
 
-          **First install:** download VinylCat.zip, double-click to unzip, drag **VinylCat** to Applications.
+          **First install:** download VinylCat.zip, double-click to unzip, drag **VinylCat** to Applications and open it.
 
-          **First open:** the app isn't notarised by Apple, so macOS blocks it the first time only. Try to open it, then System Settings → Privacy & Security, scroll down and click **Open Anyway**. (Or in Terminal: \`xattr -dr com.apple.quarantine /Applications/VinylCat.app\`.) Updates after that install silently.
-
-          Then the setup wizard asks for Camera, Microphone and Speech Recognition, and for your own Discogs token and model key — none of mine ships with it.
+          The setup wizard then asks for Camera, Microphone and Speech Recognition, and for your own Discogs token and model key — none of mine ships with it.
 
           Needs macOS 15 or later on an Apple silicon Mac."
 
+      # Copies installed before the Developer ID (build 6 and earlier) look at the `latest` tag and
+      # accept only the old self-signed certificate. So that tag holds one build signed with it: the
+      # bridge, whose updater follows `stable` and moves the copy to the Developer ID build above.
+      # Made once and then left alone. To replace it, delete the `latest` release and run this again.
+      - name: Publish the bridge for copies signed with the old certificate
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          TITLE=$(gh release view latest --json name --jq .name || true)
+          case "$TITLE" in *bridge*) echo "already there: $TITLE"; exit 0 ;; esac
+          mkdir -p bridge && mv build/Unsigned.app bridge/VinylCat.app
+          trap 'rm -f "$RUNNER_TEMP/old.p12"' EXIT
+          echo "$SIGNING_CERT_P12" | base64 --decode > "$RUNNER_TEMP/old.p12"
+          VINYLCAT_CERT_NAME="VinylCat Local Signing" scripts/sign.sh bridge/VinylCat.app "$RUNNER_TEMP/old.p12" "$SIGNING_CERT_PASSWORD"
+          # The requirement those copies hold a download to, word for word.
+          codesign --verify --deep --strict -R='identifier "com.woodall.vinylcat" and certificate root = H"bfa85c3145d50298a2204d394515b48ea7e19846"' bridge/VinylCat.app
+          ditto -c -k --sequesterRsrc --keepParent bridge/VinylCat.app bridge/VinylCat.zip
+          cp VinylCat.json bridge/
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest bridge/VinylCat.zip bridge/VinylCat.json --latest=false --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "VinylCat — bridge for older copies (don't download)" \
+            --notes "Copies installed before VinylCat had an Apple Developer ID update themselves through this build, once, and then to the [current release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/stable). Installing by hand? Take that one: macOS blocks this one."
+
       - name: Publish a pull request's build as the preview release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && env.HAS_DEVELOPER_ID == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

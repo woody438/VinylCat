@@ -3,6 +3,7 @@
 # Usage: scripts/build-app.sh [debug|release] [--run]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/sdk.sh
 CONFIG="${1:-debug}"; shift || true
 RUN=0; [[ "${1:-}" == "--run" ]] && RUN=1
 
@@ -37,14 +38,17 @@ BUNDLE_DIR="$(dirname "$BIN")/VinylCat_VinylCat.bundle"
 [[ -d Resources/Fonts ]] && cp -R Resources/Fonts "$APP/Contents/Resources/"
 # App icon (regenerate with: swift scripts/make-icon.swift).
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-# Sign with the local "VinylCat Local Signing" certificate when present so Camera/Mic/Speech permissions survive rebuilds;
-# ad-hoc otherwise (works, but macOS re-asks after every build).
+# Sign with the Developer ID when this Mac has it, so Camera/Mic/Speech permissions survive rebuilds (it is the same
+# app to macOS as the published one); ad-hoc otherwise (works, but macOS re-asks after every build).
 # CI signs afterwards with the certificate held as a secret (scripts/sign.sh), so it skips this.
 if [[ "${VINYLCAT_SKIP_SIGN:-0}" == "1" ]]; then
   echo "not signed here (VINYLCAT_SKIP_SIGN=1)"
 else
-  IDENTITY="$(security find-certificate -c "VinylCat Local Signing" -Z ~/Library/Keychains/login.keychain-db 2>/dev/null | awk '/SHA-1/{print $NF}' || true)"
-  codesign --force --deep --sign "${IDENTITY:--}" "$APP" >/dev/null
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ && /QD8R4HP8Y6/ {print $2; exit}' || true)"
+  # Apple's timestamp needs the network and only matters for a build that leaves this Mac.
+  STAMPED=--timestamp=none; [[ "$CONFIG" == release && -n "$IDENTITY" ]] && STAMPED=--timestamp
+  codesign --force --options runtime $STAMPED --entitlements Resources/VinylCat.entitlements \
+    --sign "${IDENTITY:--}" "$APP" >/dev/null
   echo "signed with ${IDENTITY:-ad-hoc}"
 fi
 echo "built $APP"
