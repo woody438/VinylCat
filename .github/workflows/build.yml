@@ -113,10 +113,10 @@ jobs:
           ls -l VinylCat.zip
           # On a push, HEAD is usually GitHub's merge commit, whose subject is "Merge pull request #N
           # from …" — noise in the chip. GitHub puts the pull request's title in that commit's BODY,
-          # so prefer the body's first line when HEAD has more than one parent. %P lists the parents
-          # from the commit object itself, so this still works in the shallow clone actions/checkout
-          # makes. An ordinary commit keeps its subject (its body is the long explanation).
-          if [ "$(git log -1 --pretty=%P | wc -w)" -gt 1 ]; then
+          # so prefer the body's first line when HEAD has more than one parent. The parents are counted
+          # in the raw commit object: actions/checkout makes a shallow clone, where git log's %P is
+          # empty. An ordinary commit keeps its subject (its body is the long explanation).
+          if [ "$(git cat-file -p HEAD | sed '/^$/q' | grep -c '^parent ')" -gt 1 ]; then
             SUBJECT=$(git log -1 --pretty=%b | head -1)
           fi
           [ -n "${SUBJECT:-}" ] || SUBJECT=$(git log -1 --pretty=%s)
