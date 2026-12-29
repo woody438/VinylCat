@@ -4,13 +4,13 @@ Four plain HTML pages, one stylesheet, no build step. Palette and type mirror th
 (`Sources/VinylCat/Support/Theme.swift`): Barlow Condensed + IBM Plex Mono / Sans, dark control-room.
 
 - `index.html` — overview: the six-step loop, the five outcomes, features, voice table, the measured reader table (2026-10-25, three providers over the same 100 records), needs and limits, download, coffee.
-- `install.html` — the six Gatekeeper steps, first-run wizard, the self-updater, reporting a problem, where data lives.
+- `install.html` — the three install steps, first-run wizard, the self-updater, reporting a problem, where data lives.
 - `how-it-works.html` — the six layers with the exact model prompts, which reader to pick and what each costs, Discogs ladder, ranker weights, every knob.
 - `compare.html` — VinylCat against the Discogs app, CLZ Music, Record Scanner, VinylAI and VinylBox: eight rows, where it wins,
   where it loses. Source: `output/competitor-comparison_v1_2026-09-09.md`; the page carries its research date, refresh both together.
 - `assets/img/` — real screens from `.build/debug/VinylCat --render-ui`, plus the icon from `Resources/AppIcon.icns`.
 - `release.json` — the site's own pointer, two fields. `version` is what the pages print; `file` is where `/download` sends people,
-  since 0.2.3 the `latest` GitHub release that `.github/workflows/build.yml` republishes on every push to `main`. That URL is stable,
+  since 0.2.4 the `stable` GitHub release (signed with the Developer ID and notarised) that `.github/workflows/build.yml` republishes on every push to `main`. That URL is stable,
   so the only field that ever needs touching is `version`, when `CFBundleShortVersionString` moves.
   **The app no longer reads this file.** It updates itself from the release stream instead (`Support/Updater.swift`), and the `notes`
   field that used to feed the UPDATE chip is gone with it. Shipping a release is now: bump `CFBundleShortVersionString` in
@@ -40,7 +40,7 @@ Three integers, nothing else. No IPs, user agents or identifiers are read, kept 
 
 | Counter     | Bumped by                                                                    |
 |-------------|------------------------------------------------------------------------------|
-| `downloads` | every `GET /download` — the download buttons point there; it counts, then 302s to the DMG |
+| `downloads` | every `GET /download` — the download buttons point there; it counts, then 302s to the zip |
 | `installs`  | the app's first launch on a Mac (`POST /api/ping {"event":"install"}`, sent once, flag in UserDefaults) |
 | `launches`  | every launch of a release build (`POST /api/ping {"event":"launch","version":"0.1.0"}`) |
 
